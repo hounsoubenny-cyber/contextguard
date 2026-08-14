@@ -137,7 +137,7 @@ async def catch_all(full_path: str):
         
 def start(app, host, port):
     global server
-    conf = Config(app=app, workers=10, host=host, port=port, loop='uvloop', use_colors=True)
+    conf = Config(app=app, workers=2, host=host, port=port, loop='uvloop', use_colors=True)
     server = Server(config=conf)
     th = threading.Thread(target=server.run, daemon=True)
     return th, server
