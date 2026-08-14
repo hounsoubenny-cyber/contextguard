@@ -116,6 +116,72 @@ Fonctionnalités du SDK :
 - Récupération d'un salt
 - Vérification d'état de santé (`/health`)
 
+### 🚀 Exemple d'intégration en prod
+
+Dans ton application cliente (celle qui utilise ContextGuard), écris un petit wrapper **une seule fois** — connexion au démarrage, puis un simple `check(prompt)` partout ailleurs :
+
+```python
+# guard.py — dans ton app cliente
+import os
+import aiohttp
+from contextguard.sdk.contextguard_py_sdk import ContextGuardSDK
+
+class Guard:
+    """Login une fois au démarrage, puis check(prompt) partout."""
+
+    def __init__(self):
+        self.sdk = ContextGuardSDK()
+        self.username = os.environ["CONTEXTGUARD_USER"]
+        self.password = os.environ["CONTEXTGUARD_PASSWORD"]
+        self.salt = os.environ["CONTEXTGUARD_SALT"]
+        self.token = None
+        self.session = None
+
+    async def start(self):
+        self.session = aiohttp.ClientSession()
+        result = await self.sdk.connect_async(
+            self.username, self.password, self.salt,
+            connect=True, session=self.session
+        )
+        self.token = result["result"]["token"]
+
+    async def check(self, prompt: str, threshold: float = 0.5) -> bool:
+        """True si le prompt est SAFE, False s'il faut le bloquer."""
+        result = await self.sdk.secure_prompt_async(
+            username=self.username, password=self.password,
+            salt=self.salt, token=self.token,
+            prompts=[prompt], threasholds=[threshold],
+            session=self.session,
+        )
+        data = result["result"]["result"][prompt]
+        return data["label"] == "safe"
+
+    async def close(self):
+        await self.session.close()
+
+guard = Guard()  # instance globale, une seule connexion pour toute l'app
+```
+
+Ensuite, dans ta vraie application (exemple avec un chatbot FastAPI) :
+
+```python
+from fastapi import FastAPI, HTTPException
+from guard import guard
+
+app = FastAPI()
+
+@app.on_event("startup")
+async def startup():
+    await guard.start()   # login une fois au démarrage de l'app
+
+@app.post("/chat")
+async def chat(prompt: str):
+    if not await guard.check(prompt):          # 👈 la ligne d'intégration
+        raise HTTPException(400, "Prompt bloqué par ContextGuard")
+
+    return await call_my_llm(prompt)  # ton appel LLM normal
+```
+
 ---
 
 ## 💻 Frontend React
