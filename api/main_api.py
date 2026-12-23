@@ -100,21 +100,6 @@ async def exc_handler(request:Request, exc:RateLimitExceeded):
         "message": "Trop de requêtes, veuillez patientez !"
         })
 
-@app.get('/api/close')
-def _close_api():
-    global server
-    if server is None:
-        print('Serveur non lancé !')
-        return {
-            "message ": "Serveur non lancé !"
-            }
-    else:
-        __close_api()
-        print('Serveur fermé.')
-        return {
-            "message ": 'Serveur fermé.'
-            }
-    
 @app.get("/api/test")
 def _test():
     return {
