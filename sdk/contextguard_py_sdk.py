@@ -22,7 +22,7 @@ import nest_asyncio
 from urllib.parse import urljoin
 
 sys.path.insert(1, os.path.dirname(os.path.abspath(os.path.join(__file__, "..", ".."))))
-from contextguard.core.utils import verify_salt
+from contextguard.contextguard_utils.utils import verify_salt
 from fastapi import HTTPException, status
 
 nest_asyncio.apply()

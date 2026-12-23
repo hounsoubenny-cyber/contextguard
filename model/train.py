@@ -6,24 +6,14 @@ Created on Sun Apr  5 12:30:33 2026
 @author: hounsousamuel
 """
 
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
-"""
-ContextGuard — Script d'entraînement
-"""
-
 import os
-import sys
-sys.path.insert(1, os.path.dirname(os.path.abspath(os.path.join(__file__, ".."))))
-
 import torch
 import torch.nn as nn
-import pandas as pd
-from torch.utils.data import DataLoader, random_split
+from contextguard.model.trainer import Trainer
+from contextguard.model.onnx_utils import ONNXUtils
+from contextguard.model.model_guard import ContextGuardModel, ContextGuardDataset, ModelWrapper
 from transformers import BertTokenizer
-from model.onnx_utils import ONNXUtils
-from model.model_guard import ContextGuardModel, ContextGuardDataset, ModelWrapper
-from model.trainer import Trainer
+from torch.utils.data import DataLoader, random_split
 
 # ── Importer EarlyStopping depuis ton chemin ────────────
 # Adapte ce chemin si nécessaire
@@ -185,7 +175,7 @@ try:
         plot_history   = True,
         early_stopping = early_stopping,
     )
-except:
+except Exception:
     os.makedirs(os.path.dirname(MODEL_SAVE), exist_ok=True)
     base_model.save(MODEL_SAVE)
     print(f"\n💾 Modèle sauvegardé → {MODEL_SAVE}")

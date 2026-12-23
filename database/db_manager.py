@@ -15,15 +15,21 @@ from sqlmodel import (
     select, Field, Session
     )
 from typing import Optional
-from datetime import datetime
+from datetime import datetime, timezone
 from dotenv import load_dotenv
+import bcrypt
 
 class User(SQLModel, table=True):
     __table_args__ = {"extend_existing": True}
-    id:Optional[int] = Field(default=None, primary_key=True, description="User ID")
-    username:str = Field(default_factory=str)
-    password:bytes = Field(default_factory=bytes)
-    created_at:datetime = Field(default_factory=datetime.utcnow)
+    id: Optional[int] = Field(default=None, primary_key=True, description="User ID")
+    username: str = Field(default_factory=str)
+    password: bytes = Field(default_factory=bytes)
+    salt: str = Field(
+        default="",
+        description="Salt bcrypt — sert UNIQUEMENT à dériver la clé Fernet. "
+                    "N'est plus utilisé comme clé de signature JWT.",
+    )
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 class LabelCount(SQLModel, table=True):
     """Nombre d'analyses par utilisateur et par label. Aucun prompt n'est conservé."""
@@ -33,16 +39,27 @@ class LabelCount(SQLModel, table=True):
     count: int = 0
 
 class DBManager:
-    load_dotenv()
-    SQLURI = os.getenv("CONTEXTGUARDURL")
-    if SQLURI is None:
-        raise ValueError("Url sqlite non trouvée !")
-        
     def __init__(self):
+        # Lue ICI et non à l'import de la classe : sinon la plateforme Obsidian (qui importe contextguard
+        # au démarrage) ne démarrait pas sans cette variable, même avec un plan sans ContextGuard.
+        load_dotenv()
+        self.SQLURI = os.getenv("CONTEXTGUARDURL")
+        if not self.SQLURI:
+            raise ValueError("Url sqlite non trouvée ! (variable d'environnement CONTEXTGUARDURL)")
         self.engine = create_engine(self.SQLURI)
         SQLModel.metadata.create_all(self.engine)
         self._purge_old_history()
+        self._add_missing_salts()
     
+    def _add_missing_salts(self) -> None:
+        """Les bases créées avant le salt côté serveur n'ont pas la colonne : sans elle, plus aucune connexion."""
+        if any(c["name"] == "salt" for c in inspect(self.engine).get_columns("user")):
+            return
+        with self.engine.begin() as conn:
+            conn.execute(text("ALTER TABLE \"user\" ADD COLUMN salt VARCHAR NOT NULL DEFAULT ''"))
+            for (user_id,) in conn.execute(text('SELECT id FROM "user"')).fetchall():
+                conn.execute(text('UPDATE "user" SET salt = :s WHERE id = :i'), {"s": bcrypt.gensalt().decode(), "i": user_id})
+
     def _purge_old_history(self) -> None:
         """Les anciennes bases gardaient les prompts en clair dans user.history : la colonne est supprimée,
         puis le fichier SQLite est réécrit (VACUUM), sinon le texte resterait lisible dans les pages libres."""
@@ -66,7 +83,7 @@ class DBManager:
             "error": "",
             "success": False,
             "id": ""
-            }
+        }
         # print(kwargs)
         # user = User(**kwargs)
         # input(user)
@@ -159,13 +176,14 @@ class DBManager:
                 result["success"] = True
                 return result
             except Exception as e:
-                print("Erreur survenue dans la suppression de l'user avec par nom:", str(e))
+                print("Erreur survenue dans la suppression de l'user par nom:", str(e))
                 session.rollback()
                 result["error"] = str(e)
                 return result
     
     def add_label_counts(self, user_id: int, counts: dict) -> dict:
-        """Incrémente les compteurs en une instruction SQL : deux requêtes simultanées ne perdent rien."""
+        """Incrémente les compteurs en une instruction SQL : pas de lecture puis réécriture, donc deux
+        requêtes simultanées ne peuvent pas se faire perdre des analyses."""
         result = {
             "success": False,
             "error": ""

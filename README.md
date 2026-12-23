@@ -257,10 +257,16 @@ source venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Crée un fichier `.env` à la racine :
+Copie `.env.example` vers `.env` (non suivi par Git) et remplis-le :
 ```
 CONTEXTGUARDURL=sqlite:///./contextguarddatabase.db
+CONTEXTGUARD_JWT_SECRET=...   # 32 caractères minimum, obligatoire
 ```
+
+Génère le secret avec `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
+
+Le dossier cloné doit s'appeler `contextguard`. L'API écoute sur `127.0.0.1` seulement. Une base existante est
+migrée au premier démarrage : **les anciens prompts enregistrés sont effacés définitivement**.
 
 ### ⚠️ Modèle non inclus dans le dépôt
 
@@ -274,7 +280,7 @@ Place ensuite les fichiers téléchargés ici :
 
 ```
 model/models/contextguard2.pt          # requis (inférence PyTorch)
-model/models/contextguard2.onnx        # optionnel, si USE_ONNX=True dans config.py
+model/models/contextguard2.onnx        # optionnel, si USE_ONNX=True dans api/config.py
 model/models/contextguard2.onnx.data   # optionnel, accompagne le .onnx
 ```
 
@@ -295,12 +301,8 @@ Le dashboard React (déjà buildé) et l'API sont servis ensemble — une seule 
 ## 🧪 Tests
 
 ```bash
-# Tests unitaires de l'API (avec pytest)
-pytest test/test.py
-
-# Tests du SDK
-python sdk/test_sdk.py
-python sdk/test_sdk1.py
+# Depuis le dossier parent du dépôt
+pytest contextguard/test contextguard/sdk/test_client.py
 ```
 
 ---
@@ -309,16 +311,11 @@ python sdk/test_sdk1.py
 
 ```
 contextguard/
-├── main.py                # Entrypoint FastAPI
-├── run_api.py             # Lancement avec gestion signaux
-├── config.py              # Configuration (chemins, seuils, IP, port)
-├── core/
-│   ├── database.py        # SQLModel + DBManager
-│   ├── fernet_manager.py  # Chiffrement Fernet
-│   ├── jwt_utils.py       # JWT (création, vérification)
-│   ├── limiter.py         # Rate limiting (SlowAPI)
-│   ├── router.py          # Routes API
-│   └── utils.py
+├── run_api.py             # Point d'entrée : python run_api.py
+├── api/                   # FastAPI : routes, sessions, configuration
+├── database/              # SQLModel + DBManager, données d'entraînement
+├── contextguard_utils/    # JWT, chiffrement, mots de passe
+├── _vendor/               # Code partagé avec Obsidian Hive
 ├── model/
 │   ├── model_guard.py     # Modèle Transformer + wrappers
 │   ├── train.py           # Entraînement
@@ -326,7 +323,6 @@ contextguard/
 │   ├── static_analyzer.py # Analyse regex rapide
 │   ├── onnx_utils.py      # Export/inférence ONNX
 │   └── static_rule/static_patterns.json
-├── datasets/               # Préparation & augmentation du dataset
 ├── sdk/                    # SDK Python asynchrone
 ├── FRONT_END_REACT/build/  # Frontend React (build)
 └── test/                   # Tests unitaires

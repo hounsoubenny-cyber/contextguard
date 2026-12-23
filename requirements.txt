@@ -10,7 +10,7 @@ bcrypt>=4.1.2
 cryptography>=42.0.0
 
 # --- Database ---
-sqlmodel>=0.0.16
+sqlmodel>=0.0.16,<0.0.45
 
 # --- Env / config ---
 python-dotenv>=1.0.1

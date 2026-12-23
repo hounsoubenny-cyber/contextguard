@@ -46,3 +46,7 @@ testzz.py
 # OS
 .DS_Store
 Thumbs.db
+
+# secrets
+.env
+logs/

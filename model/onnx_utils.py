@@ -6,9 +6,9 @@ Created on Sun Apr  5 11:11:04 2026
 @author: hounsousamuel
 """
 
+import torch
 import os, sys
 import onnxruntime as ort
-import torch
 
 class ONNXUtils:
     def __init__(self):
@@ -46,7 +46,7 @@ class ONNXUtils:
             raise FileNotFoundError(f"Modèle {file} introuvable")
             
         if self.file is None:
-            self.file == file
+            self.file = file
         
         if self.session:
             if file == self.file:

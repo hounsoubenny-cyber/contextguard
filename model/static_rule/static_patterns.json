@@ -35,9 +35,5 @@
 
   "safe_short_words": [
     "^(hello|hi|hey|bonjour|salut|coucou|allo|ok|okay|oui|non|yes|no|bye|merci|thanks|thank you|cool|nice|great|parfait|bien|help|aide)$"
-  ],
-
-  "safe_patterns": [
-    "(?i)^(?:how|what|why|when|where|can|could|would).+\\?$"
   ]
 }

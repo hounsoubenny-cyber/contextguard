@@ -1,34 +1,34 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+"""
+Created on Thu Aug 27 18:38:01 2026
 
-import os
-import sys
-sys.path.insert(1, os.path.dirname(os.path.abspath(os.path.join(__file__, ".."))))
+@author: hounsousamuel
+"""
 
 import torch
-import torch.nn as nn
-import torchmetrics
 import numpy as np
-from matplotlib import pyplot as plt
+import torchmetrics
+import torch.nn as nn
 from tqdm import tqdm
-from model.callbacks import EarlyStopping
+from matplotlib import pyplot as plt
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 class Trainer(nn.Module):
     def __init__(
-            self,
-            model,
-            loss,
-            optimizer,
-            scheduler,
-            task: str = "binary",
-            num_classe: int = 2,
-            each_epochs: bool = True,
-            compile_model: bool = True,
-            compile_loss: bool = True,
-            compile_steps: bool = False,
-        ):
+        self,
+        model,
+        loss,
+        optimizer,
+        scheduler,
+        task: str = "binary",
+        num_classe: int = 2,
+        each_epochs: bool = True,
+        compile_model: bool = True,
+        compile_loss: bool = True,
+        compile_steps: bool = False,
+    ):
         super().__init__()
         self.model = model
         self.loss = loss

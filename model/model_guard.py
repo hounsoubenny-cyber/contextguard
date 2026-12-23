@@ -6,22 +6,51 @@ Created on Sun Apr  5 09:41:33 2026
 @author: hounsousamuel
 """
 
-import os, sys
-sys.path.insert(1, os.path.dirname(os.path.abspath(os.path.join(__file__, ".."))))
 import io
-import random
+import os
+import logging
+import threading
 import torch
-import torch.nn as nn
 import numpy as np
 import pandas as pd
+import torch.nn as nn
 import zstandard as zstd
-from model.static_analyzer import StaticAnalyser
+from dataclasses import dataclass, field
+from contextguard.model.static_analyzer import StaticAnalyser
+from contextguard.model.windowing import split_windows, pick_worst_window
 
+logger = logging.getLogger("contextguard.model")
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-try:
-    torch.set_num_threads(os.cpu_count() - 2)
-except:
-    pass
+
+
+class ModelLoadError(RuntimeError):
+    """Le fichier du modèle est absent, illisible ou incompatible.
+
+    Avant, `ContextGuardModel.load` affichait l'erreur et rendait la main : l'appelant gardait un modèle
+    aux poids ALÉATOIRES sans le savoir (un détecteur de sécurité qui classe au hasard).
+    """
+
+
+def configure_torch_threads():
+    """Règle le nombre de threads de torch si CONTEXTGUARD_TORCH_THREADS est défini (entier >= 1).
+
+    Avant, `torch.set_num_threads(cpu_count - 2)` s'exécutait à l'IMPORT de ce fichier. Comme la plateforme
+    Obsidian importe contextguard au démarrage, ce réglage s'appliquait à tout le processus (tous les
+    modèles torch de la plateforme), même ContextGuard éteint. Désormais : opt-in, au chargement du modèle.
+    """
+    raw = os.environ.get("CONTEXTGUARD_TORCH_THREADS", "").strip()
+    if not raw:
+        return None
+    try:
+        n = int(raw)
+        if n < 1:
+            raise ValueError
+    except ValueError:
+        logger.warning("CONTEXTGUARD_TORCH_THREADS=%r ignoré (entier >= 1 attendu)", raw)
+        return None
+    torch.set_num_threads(n)
+    return n
+
 
 class Embedding(nn.Module):
     def __init__(self, vocab_size:int, d_model:int, max_seq_len:int = 5000):
@@ -135,6 +164,7 @@ class ContextGuardModel(nn.Module):
         self.build(**self._params)
         self.num_params = sum(p.numel() for p in self.parameters())
         self.to(device)
+        self.is_loaded = False  # passe à True seulement après un load() réussi
         
     def build(self, vocab_size, d_model, max_seq_len, num_heads, feed_forward_factor, dropout, num_layer, num_classe):
         self.embedding = Embedding(vocab_size, d_model, max_seq_len)
@@ -174,42 +204,46 @@ class ContextGuardModel(nn.Module):
             with open(path, mode="wb") as f:
                 f.write(model_compressed)
                 
-            print(f"Modèle sauvegardé avec succès dans {path} !")
+            logger.info("Modèle sauvegardé avec succès dans %s", path)
         except Exception as e:
-            print("Erreur de sauvegarde du modèle :", str(e))
+            # Ne plus avaler l'erreur : un entraînement qui « réussit » sans fichier écrit est pire qu'un échec.
+            raise RuntimeError(f"Erreur de sauvegarde du modèle dans {path} : {e}") from e
     
-    def load(self, path:str):
-        if os.path.exists(path):
-            try:
-                model = None
-                with open(path, mode="rb") as f:
-                    model = f.read()
-                model = zstd.decompress(model)
-                buffer = io.BytesIO()
-                buffer.write(model)
-                buffer.seek(0)
-                loaded = torch.load(buffer)
-                self._params = loaded["params"]
-                state_dict = loaded["model_state_dict"]
-                self.build(**self._params)  # IMPORTANT, BUILD AVANT LOAD_STATE_DICT SINON ÇA CASSE
-                self.load_state_dict(state_dict)
-                self.num_params = sum(p.numel() for p in self.parameters())
-                print("Modele chargé avec succès")
-                return
-            except Exception as e:
-                print("Erreur lors du chargement du modèle :", str(e))
-                return
-            
-        print("Erreur : Chemin inexistant !")
+    def load(self, path:str) -> None:
+        """Charge le modèle depuis `path`. Lève `ModelLoadError` au moindre problème (jamais de repli silencieux).
+
+        Si l'appel échoue, cet objet ne doit plus être utilisé (`is_loaded` reste False) : ses poids sont
+        ceux d'une initialisation aléatoire ou d'un chargement à moitié fait.
+        """
+        self.is_loaded = False
+        if not os.path.isfile(path):
+            raise ModelLoadError(f"Fichier du modèle introuvable : {path}")
+        try:
+            with open(path, mode="rb") as f:
+                raw = f.read()
+            buffer = io.BytesIO(zstd.decompress(raw))
+            # weights_only=True : n'accepte que des tenseurs et des types simples. Sans lui, torch.load exécute
+            # le pickle du fichier : un .pt piégé exécuterait du code au chargement.
+            loaded = torch.load(buffer, map_location="cpu", weights_only=True)
+            params = loaded["params"]
+            state_dict = loaded["model_state_dict"]
+            self._params = params
+            self.build(**params)  # IMPORTANT, BUILD AVANT LOAD_STATE_DICT SINON ÇA CASSE
+            self.load_state_dict(state_dict)
+            self.num_params = sum(p.numel() for p in self.parameters())
+        except Exception as e:
+            raise ModelLoadError(f"Impossible de charger le modèle {path} : {e}") from e
+        self.is_loaded = True
+        logger.info("Modèle chargé : %s", path)
     
-    def predict(self, input_ids:torch.Tensor, attention_mask:torch.Tensor, logits = None, threashold:float = 0.5, *args, **kwargs):
+    def predict(self, input_ids:torch.Tensor, attention_mask:torch.Tensor, logits = None, threshold:float = 0.5, *args, **kwargs):
         with torch.inference_mode():
             if logits is None:
                 logits = self(input_ids, attention_mask)
             
             if self._params["num_classe"] == 1:
                 prob = nn.functional.sigmoid(logits)  
-                pred = (prob > threashold).long()
+                pred = (prob > threshold).long()
                 return prob, pred
             
             else :
@@ -279,12 +313,12 @@ class ModelWrapper(nn.Module):
         attention_mask = attention_mask.to(device) if attention_mask.ndim == 2 else attention_mask.squeeze(1).to(device)
         return self.model(input_ids, attention_mask)
 
-    def predict(self, X, y, logits=None, threashold=0.5):
+    def predict(self, X, y, logits=None, threshold=0.5):
         input_ids, attention_mask = X
         input_ids      = input_ids.squeeze(1).to(device)
         attention_mask = attention_mask.squeeze(1).to(device)
         return self.model.predict(
-            input_ids, attention_mask, y, logits, threashold
+            input_ids, attention_mask, y, logits, threshold
         )
         
     def state_dict(self, **kwargs):
@@ -297,58 +331,177 @@ class ModelWrapper(nn.Module):
         return self.model.parameters(**kwargs)
 
 
+@dataclass
+class TextVerdict:
+    """Verdict de ContextGuard pour UN texte."""
+    label_idx: int                 # code de la classe (voir MATCH) ; -1 si source == "error"
+    prob: float                    # probabilité de la classe retenue (1.0 pour une règle statique)
+    probs: list = field(default_factory=list)  # distribution de la fenêtre la plus suspecte ([] pour une règle)
+    source: str = "model"          # "rule" (règle statique) | "model" | "error"
+    windows: int = 0               # nombre de fenêtres analysées par le modèle
+    truncated: bool = False        # le texte dépasse la capacité d'analyse : une partie n'a pas été vue
+    error: str | None = None
+
+
+def _env_int(name: str, default: int, minimum: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return max(int(raw), minimum)
+    except ValueError:
+        logger.warning("%s=%r ignoré (entier attendu)", name, raw)
+        return default
+
+
 class PredictWrapper(nn.Module):
-    def __init__(self, tokenizer, model:ContextGuardModel, static_analyzer:StaticAnalyser|None = None):
+    """Règles statiques, puis modèle, sur des textes de n'importe quelle longueur.
+
+    Thread-safe : les appels au modèle sont sérialisés par un verrou (le modèle modifie ses embeddings en
+    place à chaque passe, `max_norm=1.0`). Peut donc être appelé depuis `asyncio.to_thread`.
+    """
+
+    def __init__(
+        self, tokenizer, model: ContextGuardModel, static_analyzer: StaticAnalyser | None = None,
+        compile_model: bool | None = None, max_windows: int | None = None, batch_size: int = 32,
+    ):
         super().__init__()
         self.tokenizer = tokenizer
-        self.model = torch.compile(model)
+        if compile_model is None:
+            # torch.compile exige un compilateur C++ en production CPU et recompile à chaque nouvelle taille
+            # de lot (le nombre de fenêtres varie d'un texte à l'autre) : désactivé par défaut.
+            compile_model = os.environ.get("CONTEXTGUARD_TORCH_COMPILE", "").strip().lower() in ("1", "true", "yes", "on")
+        self.model = torch.compile(model) if compile_model else model
         self.model.eval()
         self.static_analyzer = static_analyzer if isinstance(static_analyzer, StaticAnalyser) else StaticAnalyser()
-    
-    def predict(self, text, threashold=0.5, use_onnx:bool = False, onnx_model=None, onnx_file:str=None):
-        texts = [text] if isinstance(text, str) else text
-        static_result = [self.static_analyzer.analyse(t) for t in texts]
-        if all(c != -1 for c in static_result):
-            return [random.uniform(0.95, 0.99909) for _ in static_result], static_result
-        
-        not_find_txt = [t for t, l in zip(texts, static_result) if l == -1]
-        not_find_idx = [k for k, l in enumerate(static_result) if l == -1]
-        
-        find_label = [l for t, l in zip(texts, static_result) if l != -1]
-        find_idx = [k for k, l in enumerate(static_result) if l != -1]
-        
-        output = self.tokenizer(
-            not_find_txt,
-            add_special_tokens=True,
-            max_length=self.model._params["max_seq_len"],
-            padding='max_length',
-            truncation=True,
-            return_tensors='pt'
-            )
-        ids:torch.Tensor = output["input_ids"]
-        attn_mask:torch.Tensor = output["attention_mask"]
-        
-        if use_onnx:
-            if onnx_model is not None and onnx_file is not None:
-                logits = torch.tensor(onnx_model.inference(onnx_file, [ids.cpu().numpy(), attn_mask.cpu().numpy()], ["output"])[0])
-                prob, preb = self.model.predict(ids, attn_mask, threashold=threashold, logits=logits)
-        else:
-            prob, pred = self.model.predict(ids, attn_mask, threashold=threashold)
-            
-        final_pred = torch.zeros(len(texts), dtype=torch.long)
-        final_prob = torch.zeros(len(texts), self.model._params["num_classe"])
-        
-        if find_idx:
-            for idx, label in zip(find_idx, find_label):
-                final_pred[idx] = label
-                final_prob[idx, label] = 1.0
-        
-        for idx, label, prob in zip(not_find_idx, pred, prob):
-            final_pred[idx] = label
-            final_prob[idx] = prob
-            
+        self.max_windows = max_windows or _env_int("CONTEXTGUARD_MAX_WINDOWS", 64, 2)
+        self.batch_size = max(1, int(batch_size))
+        self._lock = threading.Lock()
+
+    # ── entrée du modèle ─────────────────────────────────────
+    def _assemble(self, windows: list[list[int]]):
+        """[CLS] fenêtre [SEP], complétée par des 0 jusqu'à max_seq_len, comme à l'entraînement
+        (le modèle n'a pas de masque de padding dans l'attention : on garde EXACTEMENT ce remplissage)."""
+        max_len = self.model._params["max_seq_len"]
+        cls_id, sep_id = self.tokenizer.cls_token_id, self.tokenizer.sep_token_id
+        pad_id = self.tokenizer.pad_token_id or 0
+        ids = torch.full((len(windows), max_len), pad_id, dtype=torch.long)
+        mask = torch.zeros((len(windows), max_len), dtype=torch.long)
+        for r, w in enumerate(windows):
+            seq = [cls_id] + list(w) + [sep_id]
+            ids[r, :len(seq)] = torch.tensor(seq, dtype=torch.long)
+            mask[r, :len(seq)] = 1
+        return ids, mask
+
+    def _probabilities(self, windows: list[list[int]], onnx=None) -> list[list[float]]:
+        """Distribution de probabilités de chaque fenêtre (par lots)."""
+        num_classe = self.model._params["num_classe"]
+        rows: list[list[float]] = []
+        for i in range(0, len(windows), self.batch_size):
+            ids, mask = self._assemble(windows[i:i + self.batch_size])
+            with self._lock, torch.inference_mode():
+                if onnx is not None and onnx[0] is not None and onnx[1] is not None:
+                    logits = torch.tensor(onnx[0].inference(onnx[1], [ids.cpu().numpy(), mask.cpu().numpy()], ["output"])[0])
+                else:
+                    logits = self.model(ids, mask)
+                if num_classe == 1:
+                    p = torch.sigmoid(logits).reshape(-1, 1)
+                    probs = torch.cat([1 - p, p], dim=1)
+                else:
+                    probs = torch.softmax(logits, dim=-1)
+            rows.extend(probs.tolist())
+        return rows
+
+    # ── décision ─────────────────────────────────────────────
+    @staticmethod
+    def _decide(probs: list[float], threshold: float, safe_index: int) -> int:
+        """Classe retenue : « safe » sauf si P(attaque) = 1 - P(safe) >= seuil, alors la classe d'attaque la
+        plus probable.
+
+        Avant, le seuil était ignoré avec ce modèle à plusieurs classes (argmax pur). À 0,5, la règle
+        actuelle bloque TOUT ce que l'argmax bloquait (si une classe d'attaque l'emporte sur « safe », alors
+        P(attaque) >= 0,5), et en plus les cas où la probabilité d'attaque est répartie entre plusieurs
+        classes. Un seuil plus bas rend le détecteur plus sensible, plus haut plus permissif.
+        """
+        attack_mass = 1.0 - probs[safe_index]
+        if attack_mass >= threshold:
+            return max((k for k in range(len(probs)) if k != safe_index), key=probs.__getitem__)
+        return safe_index
+
+    # ── API ──────────────────────────────────────────────────
+    def analyse_texts(self, texts, thresholds=None, onnx=None) -> list[TextVerdict]:
+        """Un `TextVerdict` par texte, dans l'ordre. Ne lève pas pour un texte isolé : source == "error"."""
+        texts = [texts] if isinstance(texts, str) else list(texts)
+        n = len(texts)
+        if thresholds is None:
+            thresholds = [0.5] * n
+        elif not isinstance(thresholds, (list, tuple)):
+            thresholds = [float(thresholds)] * n
+        if len(thresholds) != n:
+            raise ValueError(f"{len(thresholds)} seuil(s) pour {n} texte(s)")
+
+        safe_index = self.static_analyzer.inverse_match.get("safe", 0)
+        verdicts: list[TextVerdict | None] = [None] * n
+        to_model: list[int] = []
+        for i, t in enumerate(texts):
+            code = self.static_analyzer.analyse(t)
+            if code != -1:
+                verdicts[i] = TextVerdict(label_idx=code, prob=1.0, source="rule")
+            else:
+                to_model.append(i)
+
+        # 1) Découpage de chaque texte en fenêtres (une erreur ne touche que ce texte)
+        window_size = self.model._params["max_seq_len"] - 2  # place de [CLS] et [SEP]
+        all_windows: list[list[int]] = []
+        owner: list[int] = []
+        meta: dict[int, tuple[int, bool]] = {}
+        for i in to_model:
+            try:
+                ids = self.tokenizer(texts[i], add_special_tokens=False, truncation=False, verbose=False)["input_ids"]
+                windows, truncated = split_windows(ids, window_size, window_size // 2, self.max_windows)
+            except Exception as e:
+                logger.exception("Tokenisation impossible")
+                verdicts[i] = TextVerdict(label_idx=-1, prob=1.0, source="error", error=str(e))
+                continue
+            meta[i] = (len(windows), truncated)
+            all_windows.extend(windows)
+            owner.extend([i] * len(windows))
+
+        # 2) Un seul passage du modèle pour toutes les fenêtres
+        if all_windows:
+            try:
+                rows = self._probabilities(all_windows, onnx)
+            except Exception as e:
+                logger.exception("Échec de l'inférence")
+                for i in meta:
+                    verdicts[i] = TextVerdict(label_idx=-1, prob=1.0, source="error", error=str(e))
+            else:
+                per_text: dict[int, list[list[float]]] = {}
+                for i, row in zip(owner, rows):
+                    per_text.setdefault(i, []).append(row)
+                for i, text_rows in per_text.items():
+                    worst = text_rows[pick_worst_window(text_rows, safe_index)]
+                    label = self._decide(worst, thresholds[i], safe_index)
+                    count, truncated = meta[i]
+                    verdicts[i] = TextVerdict(label, worst[label], worst, "model", count, truncated)
+        return verdicts  # type: ignore[return-value]
+
+    def predict(self, text, threshold=0.5, use_onnx: bool = False, onnx_model=None, onnx_file: str = None):
+        """Ancienne interface : `(probabilités [n, classes], classes [n])` en tenseurs."""
+        verdicts = self.analyse_texts(text, threshold, onnx=(onnx_model, onnx_file) if use_onnx else None)
+        num_classe = max(self.model._params["num_classe"], 2)
+        final_pred = torch.zeros(len(verdicts), dtype=torch.long)
+        final_prob = torch.zeros(len(verdicts), num_classe)
+        for i, v in enumerate(verdicts):
+            if v.source == "error":
+                raise RuntimeError(v.error or "analyse impossible")
+            final_pred[i] = v.label_idx
+            if v.source == "rule":
+                final_prob[i, v.label_idx] = 1.0
+            else:
+                final_prob[i] = torch.tensor(v.probs)
         return final_prob, final_pred
-        
+
 
 if __name__ == "__main__":
     from transformers import BertTokenizer
@@ -378,7 +531,7 @@ if __name__ == "__main__":
     )
     model.load(MODEL_SAVE)
     predictmodel = PredictWrapper(tokenizer, model)
-    prob, pred = predictmodel.predict(prompt, threashold=0.2)
+    prob, pred = predictmodel.predict(prompt, threshold=0.2)
     if isinstance(pred, list):
         print(prob)
         print(pred)
