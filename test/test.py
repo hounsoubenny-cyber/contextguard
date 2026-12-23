@@ -297,8 +297,7 @@ class TestDatabase:
         db = DBManager()
         result = db.add_user(
             username="dbuser",
-            password=hashpw("dbpassword"),
-            history={}
+            password=hashpw("dbpassword")
         )
         assert result["success"] is True
         assert "id" in result
@@ -309,7 +308,7 @@ class TestDatabase:
         db = DBManager()
         
         # Ajouter un utilisateur
-        db.add_user(username="getuser", password=hashpw("pass"), history={})
+        db.add_user(username="getuser", password=hashpw("pass"))
         
         # Récupérer
         result = db.get_user_by_name("getuser")
@@ -317,31 +316,22 @@ class TestDatabase:
         assert len(result["user"]) > 0
         assert result["user"][0].username == "getuser"
     
-    def test_update_history(self, test_db):
-        """Test mise à jour de l'historique"""
+    def test_label_counts(self, test_db):
+        """Test des compteurs par label"""
         from core.database import DBManager
         db = DBManager()
-        
-        # Ajouter un utilisateur
-        result = db.add_user(username="historyuser", password=hashpw("pass"), history={})
-        user_id = result["id"]
-        
-        # Mettre à jour l'historique
-        update_result = db.update_history_by_id(user_id, {"prompt1": "injection"})
-        assert update_result["success"] is True
-        
-        # Vérifier
-        user_result = db.get_user_by_id(user_id)
-        assert user_result["success"] is True
-        assert user_result["user"] is not None
-    
+
+        user_id = db.add_user(username="historyuser", password=hashpw("pass"))["id"]
+        assert db.add_label_counts(user_id, {"injection": 2})["success"] is True
+        assert db.get_label_counts(user_id) == {"injection": 2}
+
     def test_delete_user(self, test_db):
         """Test suppression d'utilisateur"""
         from core.database import DBManager
         db = DBManager()
         
         # Ajouter un utilisateur
-        result = db.add_user(username="deleteuser", password=hashpw("pass"), history={})
+        result = db.add_user(username="deleteuser", password=hashpw("pass"))
         user_id = result["id"]
         
         # Supprimer

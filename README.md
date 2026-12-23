@@ -31,7 +31,7 @@ Le projet comprend :
 ┌─────────────────────────────────────────────────────────────────────┐
 │                         API (FastAPI)                                │
 │  • Authentification JWT                                             │
-│  • Chiffrement Fernet (historique utilisateur)                      │
+│  • Compteurs par label (aucun prompt conservé)                      │
 │  • Rate limiting (SlowAPI)                                          │
 │  • Routes : /login, /analyse, /health, /salt, /refresh_token        │
 └───────────────────────────────┬─────────────────────────────────────┘
@@ -41,7 +41,7 @@ Le projet comprend :
 ┌───────────────────┐ ┌─────────────────┐ ┌─────────────────────┐
 │  Base SQLite      │ │ Modèle Transformer│ │  Analyse statique   │
 │  (utilisateurs,   │ │ (PyTorch / ONNX)  │ │ (patterns regex)    │
-│   historique)     │ │                   │ │                     │
+│   compteurs)      │ │                   │ │                     │
 └───────────────────┘ └─────────────────┘ └─────────────────────┘
 ```
 
@@ -80,11 +80,11 @@ Le dataset combine plusieurs sources publiques (Neuralchemy, DeepSet, corpus jai
 | `/api/salt` | GET | Génère un nouveau sel de chiffrement |
 | `/api/login` | POST | Création de compte ou connexion (retourne token JWT + salt) |
 | `/api/analyse` | POST | Analyse d'un ou plusieurs prompts avec seuils personnalisés (batch async) |
-| `/api/health` | POST | Récupère l'historique et les statistiques de l'utilisateur |
+| `/api/health` | POST | Renvoie les statistiques (nombre d'analyses par label) |
 | `/api/refresh_token` | POST | Rafraîchit un token JWT expiré |
 | `/api/docs` | GET | Documentation Swagger interactive |
 
-**Authentification** : Bearer token JWT (expiration configurable, rafraîchissement auto). Mots de passe hashés en `bcrypt`, historique utilisateur chiffré au repos avec `Fernet` (clé dérivée du mot de passe + salt).
+**Authentification** : Bearer token JWT (expiration configurable, rafraîchissement auto). Mots de passe hashés en `bcrypt`. Aucun prompt n'est conservé : seuls des compteurs par label le sont.
 
 ---
 
@@ -195,7 +195,7 @@ L'interface utilisateur est une **SPA** moderne avec :
 | `Login` | `/login` | Connexion / inscription |
 | `GetSalt` | `/getsalt` | Génération d'un nouveau salt |
 | `Analyse` | `/analyse` | Interface d'analyse de prompts (cœur de l'app) |
-| `Health` | `/health` | Statistiques et historique utilisateur |
+| `Health` | `/health` | Statistiques par label |
 | `ThemeToggle` | global | Bascule thème clair/sombre (localStorage) |
 | `Naviguation` | layout | Barre latérale + routes |
 
@@ -216,7 +216,7 @@ sessionStorage.setItem("username", username);
 sessionStorage.setItem("salt", salt);
 ```
 
-Le salt est essentiel pour le déchiffrement de l'historique et ne doit jamais être perdu.
+Le salt est exigé par l'API et sert de clé de signature du JWT.
 
 > Le frontend est **déjà buildé** dans `FRONT_END_REACT/build/` et servi directement par FastAPI — pas besoin de Node.js pour lancer l'app telle quelle, seulement si tu veux modifier le frontend depuis les sources.
 
@@ -227,10 +227,9 @@ Le salt est essentiel pour le déchiffrement de l'historique et ne doit jamais �
 - **SQLite** avec SQLModel (ORM)
 - Table `User` :
   - `id`, `username`, `password` (hashé bcrypt)
-  - `history` (chiffré avec Fernet) : `{ "prompt": "label" }`
   - `created_at`
+- Table `LabelCount` : `user_id`, `label`, `count`
 
-Le chiffrement de l'historique utilise le salt + mot de passe utilisateur (Fernet).
 L'API ne stocke jamais les prompts en clair.
 
 ---

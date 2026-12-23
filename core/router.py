@@ -10,7 +10,6 @@ Created on Mon Apr  6 09:16:09 2026
 import os, sys
 sys.path.insert(1, os.path.dirname(os.path.abspath(os.path.join(__file__, "..", ".."))))
 import asyncio
-import base64
 from fastapi import APIRouter, HTTPException, status, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from fastapi.responses import JSONResponse
@@ -251,19 +250,12 @@ async def health(
                     detail="Mot de passe incorrect !",
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     )
-            history_crypted = user.history
-            history = {}
-            fm = FernetManager(password, salt)
-            for k, v in history_crypted.items():
-                if isinstance(v, str) and v:
-                    v = fm.decrypt(base64.b64decode(v.encode())).decode()
-                history[k] = v
-            
+            stats = db.get_label_counts(user.id)
             return JSONResponse({
-                "history": history,
+                "history": {},  # plus aucun prompt conservé ; clé gardée pour le frontend et le SDK
                 "username": name,
-                "num_analyse": len(history),
-                "stats": dict(Counter(list(history.values())))
+                "num_analyse": sum(stats.values()),
+                "stats": stats
                 })
         
         else:
@@ -316,7 +308,6 @@ async def analyse(
                 detail="User non authorisé !"
                 )
         
-        fernet = FernetManager(password, salt)
         prompts = analyse_data.prompts
         threasholds = analyse_data.threasholds
         model = get_model()
@@ -336,7 +327,7 @@ async def analyse(
         
         gather_result = await asyncio.gather(*tasks, return_exceptions=True)
         results = {}
-        history = {}
+        counts = Counter()
         for prompt, threashold, result in zip(prompts, threasholds, gather_result):
             results[prompt] = {
                 "threashold": threashold
@@ -348,9 +339,13 @@ async def analyse(
                 _, prob, label = result
                 results[prompt]["label"] = label
                 results[prompt]["prob"] = prob
-                history[prompt] = base64.b64encode(fernet.encrypt(label)).decode()
+                counts[label] += 1
                 
-        db_result = db.update_history_by_name(name, history)
+        users = db.get_user_by_name(name)
+        if users["success"] and users["user"]:
+            db_result = db.add_label_counts(users["user"][0].id, counts)
+        else:
+            db_result = {"success": False}
         
         return JSONResponse({
             "result": results,
