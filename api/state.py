@@ -37,6 +37,9 @@ from typing import Optional
 from dataclasses import dataclass
 from transformers import BertTokenizer
 from fastapi import HTTPException, status
+from contextguard._vendor.logger import get_logger
+
+logger = get_logger("contextguard")
 
 
 # ═══════════════════════════════════════════════════════════
@@ -212,7 +215,7 @@ def verify_username_is_avalable(name: str) -> bool:
         users = db.get_user_by_name(name)
         return not users["user"]
     except Exception as e:
-        print("Erreur dans verify_username_is_avalable :", str(e))
+        logger.error("Erreur dans verify_username_is_avalable :", str(e))
         return True
 
 

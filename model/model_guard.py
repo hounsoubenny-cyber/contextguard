@@ -8,7 +8,6 @@ Created on Sun Apr  5 09:41:33 2026
 
 import io
 import os
-import logging
 import threading
 import torch
 import numpy as np
@@ -19,7 +18,9 @@ from dataclasses import dataclass, field
 from contextguard.model.static_analyzer import StaticAnalyser
 from contextguard.model.windowing import split_windows, pick_worst_window
 
-logger = logging.getLogger("contextguard.model")
+from contextguard._vendor.logger import get_logger
+
+logger = get_logger("contextguard.model")
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 
@@ -46,7 +47,7 @@ def configure_torch_threads():
         if n < 1:
             raise ValueError
     except ValueError:
-        logger.warning("CONTEXTGUARD_TORCH_THREADS=%r ignoré (entier >= 1 attendu)", raw)
+        logger.warning(f'CONTEXTGUARD_TORCH_THREADS={raw!r} ignoré (entier >= 1 attendu)')
         return None
     torch.set_num_threads(n)
     return n
@@ -204,7 +205,7 @@ class ContextGuardModel(nn.Module):
             with open(path, mode="wb") as f:
                 f.write(model_compressed)
                 
-            logger.info("Modèle sauvegardé avec succès dans %s", path)
+            logger.info(f'Modèle sauvegardé avec succès dans {path}')
         except Exception as e:
             # Ne plus avaler l'erreur : un entraînement qui « réussit » sans fichier écrit est pire qu'un échec.
             raise RuntimeError(f"Erreur de sauvegarde du modèle dans {path} : {e}") from e
@@ -234,7 +235,7 @@ class ContextGuardModel(nn.Module):
         except Exception as e:
             raise ModelLoadError(f"Impossible de charger le modèle {path} : {e}") from e
         self.is_loaded = True
-        logger.info("Modèle chargé : %s", path)
+        logger.info(f'Modèle chargé : {path}')
     
     def predict(self, input_ids:torch.Tensor, attention_mask:torch.Tensor, logits = None, threshold:float = 0.5, *args, **kwargs):
         with torch.inference_mode():
@@ -350,7 +351,7 @@ def _env_int(name: str, default: int, minimum: int) -> int:
     try:
         return max(int(raw), minimum)
     except ValueError:
-        logger.warning("%s=%r ignoré (entier attendu)", name, raw)
+        logger.warning(f'{name}={raw!r} ignoré (entier attendu)')
         return default
 
 

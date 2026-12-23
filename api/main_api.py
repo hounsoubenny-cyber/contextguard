@@ -24,10 +24,13 @@ from contextguard.api.router import router
 from contextlib import asynccontextmanager
 import contextguard.api.router as r
 from contextguard._vendor.cors import get_allowed_origins
+from contextguard._vendor.logger import get_logger
+
+logger = get_logger("contextguard")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    print("🚀 API lancée !")
+    logger.info("🚀 API lancée !")
     from contextguard.api.config import validate_env
     validate_env()  # échec rapide et clair si une variable d'environnement manque
     # app.state.model = load_model()
@@ -35,7 +38,7 @@ async def lifespan(app: FastAPI):
     r.get_db()
     yield
     # Shutdown
-    print("👋 API fermée !")
+    logger.info("👋 API fermée !")
     
 INDEX_HTML = os.path.join(
     os.path.dirname(os.path.abspath(__file__)),
@@ -124,7 +127,7 @@ async def catch_all(full_path: str):
     """Capture toutes les routes pour React Router"""
     excluded_prefixes = ["api/", "docs", "redoc", "openapi.json"]
     
-    print(full_path)
+    logger.debug(full_path)
     if any(full_path.startswith(prefix) for prefix in excluded_prefixes):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Route non trouvée")
     
@@ -150,7 +153,7 @@ def start(app, host, port):
 async def close_api(url):
     async with aiohttp.ClientSession() as session:
         async with session.get(url) as response:
-            print('Statut : ', response.status)
+            logger.info('Statut : ', response.status)
 
 def close_api_atexit(url):
     def _close():

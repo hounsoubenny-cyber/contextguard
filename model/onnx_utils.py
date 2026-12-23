@@ -9,6 +9,9 @@ Created on Sun Apr  5 11:11:04 2026
 import torch
 import os, sys
 import onnxruntime as ort
+from contextguard._vendor.logger import get_logger
+
+logger = get_logger("contextguard")
 
 class ONNXUtils:
     def __init__(self):
@@ -37,9 +40,9 @@ class ONNXUtils:
                 artifacts_dir="./onnx_artifacts",
                 export_params=export_params,
             )   
-            print("Export réussi :", exported)
+            logger.info("Export réussi :", exported)
         except Exception as e:
-            print("Erreur durant export :", str(e))
+            logger.error("Erreur durant export :", str(e))
     
     def inference(self, file:str, data, output_names:list|None = ["output"]):
         if not os.path.exists(file):

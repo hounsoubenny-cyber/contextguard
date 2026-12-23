@@ -99,6 +99,7 @@ def _threads(code, **env):
     import subprocess
     import sys
     e = {k: v for k, v in os.environ.items() if k != "CONTEXTGUARD_TORCH_THREADS"}
+    e["OBSIDIAN_LOG_CONSOLE"] = "CRITICAL"
     e.update(env)
     r = subprocess.run([sys.executable, "-c", code], env=e, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr

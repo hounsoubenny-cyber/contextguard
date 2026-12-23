@@ -41,6 +41,9 @@ from contextguard.contextguard_utils.utils import (
     FernetManager, checkpw, hashpw,
 )
 from contextguard.contextguard_utils.jwt_utils import create_token
+from contextguard._vendor.logger import get_logger
+
+logger = get_logger("contextguard")
 
 
 router = APIRouter()
@@ -157,7 +160,7 @@ async def login(request: Request, login_data: LoginData):
         raise
         
     except Exception as e:
-        print("Erreur dans la route login :", str(e))
+        logger.error("Erreur dans la route login :", str(e))
         raise HTTPException(
             detail="Erreur dans login",
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -206,7 +209,7 @@ async def health(request: Request, data: Data):
     except HTTPException:
         raise
     except Exception as e:
-        print("Erreur dans la route health :", str(e))
+        logger.error("Erreur dans la route health :", str(e))
         raise HTTPException(
             detail="Erreur dans health",
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -304,14 +307,14 @@ async def analyse(request: Request, analyse_data: AnalyseRequest):
         raise
         
     except ModelLoadError as e:
-        print("Modèle ContextGuard indisponible :", str(e))
+        logger.error("Modèle ContextGuard indisponible :", str(e))
         raise HTTPException(
             detail="MODEL_UNAVAILABLE",
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         )
 
     except Exception as e:
-        print("Erreur dans la route analyse :", str(e))
+        logger.error("Erreur dans la route analyse :", str(e))
         raise HTTPException(
             detail="Erreur dans analyse",
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -336,7 +339,7 @@ async def _refresh_token(request: Request, data: RefreshData):
     except HTTPException:
         raise
     except Exception as e:
-        print("Erreur dans refresh_token :", str(e))
+        logger.error("Erreur dans refresh_token :", str(e))
         raise HTTPException(
             detail="Erreur dans refresh_token",
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -381,7 +384,7 @@ async def logout(request: Request, data: LogoutData):
         raise
         
     except Exception as e:
-        print("Erreur dans logout :", str(e))
+        logger.error("Erreur dans logout :", str(e))
         raise HTTPException(
             detail="Erreur dans logout",
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -458,7 +461,7 @@ async def delete_account(request: Request, data: DeleteAccountData):
         raise
         
     except Exception as e:
-        print("Erreur dans delete_account :", str(e))
+        logger.error("Erreur dans delete_account :", str(e))
         raise HTTPException(
             detail="Erreur dans delete_account",
             status_code=status.HTTP_400_BAD_REQUEST,

@@ -18,6 +18,9 @@ from typing import Optional
 from datetime import datetime, timezone
 from dotenv import load_dotenv
 import bcrypt
+from contextguard._vendor.logger import get_logger
+
+logger = get_logger("contextguard")
 
 class User(SQLModel, table=True):
     __table_args__ = {"extend_existing": True}
@@ -97,7 +100,7 @@ class DBManager:
                 result["success"] = True
                 return result
             except Exception as e:
-                print("Erreur survenue dans l'ajout de l'user :", str(e))
+                logger.error("Erreur survenue dans l'ajout de l'user :", str(e))
                 result["error"] = str(e)
                 session.rollback()
                 return result
@@ -116,7 +119,7 @@ class DBManager:
                 result["success"] = True
                 return result
             except Exception as e:
-                print("Erreur survenue dans la recherche de l'user avec id", id, "erreur :", str(e))
+                logger.error("Erreur survenue dans la recherche de l'user avec id", id, "erreur :", str(e))
                 result["error"] = str(e)
                 return result
     
@@ -135,7 +138,7 @@ class DBManager:
                 result["success"] = True
                 return result
             except Exception as e:
-                print("Erreur survenue dans la recherche de l'user par nom:", str(e))
+                logger.error("Erreur survenue dans la recherche de l'user par nom:", str(e))
                 result["error"] = str(e)
                 return result
     
@@ -154,7 +157,7 @@ class DBManager:
                 result["success"] = True
                 return result
             except Exception as e:
-                print("Erreur survenue dans la suppression de l'user avec id", id, "erreur :", str(e))
+                logger.error("Erreur survenue dans la suppression de l'user avec id", id, "erreur :", str(e))
                 result["error"] = str(e)
                 session.rollback()
                 return result
@@ -176,7 +179,7 @@ class DBManager:
                 result["success"] = True
                 return result
             except Exception as e:
-                print("Erreur survenue dans la suppression de l'user par nom:", str(e))
+                logger.error("Erreur survenue dans la suppression de l'user par nom:", str(e))
                 session.rollback()
                 result["error"] = str(e)
                 return result
@@ -201,7 +204,7 @@ class DBManager:
                 result["success"] = True
                 return result
             except Exception as e:
-                print("Erreur survenue dans la mise à jour des compteurs :", str(e))
+                logger.error("Erreur survenue dans la mise à jour des compteurs :", str(e))
                 result["error"] = str(e)
                 session.rollback()
                 return result

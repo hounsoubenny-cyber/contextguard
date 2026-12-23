@@ -17,10 +17,11 @@ faisait classer « safe » sans que le modèle ne la voie.
 
 import re
 import json
-import logging
 from contextguard.api.config import STATIC_RULES_PATH, MATCH
 
-logger = logging.getLogger("contextguard.static")
+from contextguard._vendor.logger import get_logger
+
+logger = get_logger("contextguard.static")
 
 # Seule catégorie « safe » acceptée : une liste blanche de mots courts, appliquée au texte entier.
 WHITELIST_KEY = "safe_short_words"
@@ -43,7 +44,7 @@ class StaticAnalyser:
             with open(path, "r", encoding="utf-8") as f:
                 return json.load(f)
         except Exception as e:
-            logger.error("Règles statiques illisibles (%s) : %s. La couche statique est INACTIVE.", path, e)
+            logger.error(f'Règles statiques illisibles ({path}) : {e}. La couche statique est INACTIVE.')
             return {}
 
     def compile(self, data: dict[str, list]) -> dict:
@@ -52,7 +53,7 @@ class StaticAnalyser:
             if k.startswith("safe") and k != WHITELIST_KEY:
                 # Ancien fichier de règles (ex. « safe_patterns » : une question finissant par « ? ») :
                 # un verdict « safe » ne doit jamais court-circuiter le modèle sur un texte libre.
-                logger.warning("Catégorie de règles %r ignorée : seule %r est acceptée parmi les « safe ».", k, WHITELIST_KEY)
+                logger.warning(f'Catégorie de règles {k!r} ignorée : seule {WHITELIST_KEY!r} est acceptée parmi les « safe ».')
                 continue
             flags = WHITELIST_FLAGS if k == WHITELIST_KEY else ATTACK_FLAGS
             compiled_ = []
@@ -60,7 +61,7 @@ class StaticAnalyser:
                 try:
                     compiled_.append(re.compile(pattern, flags))
                 except Exception as e:
-                    logger.error("Erreur de compilation du motif %r : %s", pattern, e)
+                    logger.error(f'Erreur de compilation du motif {pattern!r} : {e}')
             compiled[k] = compiled_
         return compiled
 
